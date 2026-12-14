@@ -37,6 +37,7 @@ const JWT_HMAC_ALGOS = ['HS256', 'HS384', 'HS512']
 const JWT_RSA_ALGOS = ['RS256', 'RS384', 'RS512']
 const JWT_ECC_ALGOS = ['ES256', 'ES384', 'ES512']
 const JWT_ED_ALGOS = ['EdDSA']
+const JWT_MLDSA_ALGOS = ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']
 const JWT_DEFAULT_ALGOS = [jwtAlgorithm]
 const MAX_ABSOLUTE_JWT_EXPIRATION_SECONDS = Math.floor(Number.MAX_SAFE_INTEGER / 1000)
 
@@ -261,6 +262,7 @@ const PUBLIC_JWK_FIELDS: Partial<Record<JwksConfigKey['kty'], readonly string[]>
   RSA: ['kid', 'alg', 'n', 'e'],
   EC: ['kid', 'alg', 'crv', 'x', 'y'],
   OKP: ['kid', 'alg', 'crv', 'x'],
+  AKP: ['kid', 'alg', 'pub'],
 }
 
 export function jwkSupportsPublic(jwk: JwksConfigKey): boolean {
@@ -348,6 +350,23 @@ async function findJWKFromHeader(
     return getPreparedJWTVerificationKey(jwk, header.alg)
   }
 
+  if (JWT_MLDSA_ALGOS.includes(header.alg)) {
+    // RFC 9964: an AKP key names its parameter set in `alg`, so kid and alg must both match.
+    // Never fall back to the secret for ML-DSA.
+    const akpJwk = jwks.keys.find(
+      (key) =>
+        key.kty === 'AKP' &&
+        key.alg === header.alg &&
+        ((!key.kid && !header.kid) || kidsMatch(key.kid, header.kid))
+    )
+
+    if (!akpJwk) {
+      throw ERRORS.AccessDenied(`No AKP key for JWT algorithm "${header.alg}"`)
+    }
+
+    return getPreparedJWTVerificationKey(akpJwk, header.alg)
+  }
+
   // jwt is using an asymmetric algorithm
   let kty = 'RSA'
 
@@ -425,7 +444,7 @@ async function findUrlSigningJWKFromHeader(
       key.kid.length === 0 ||
       !kidsMatch(key.kid, header.kid) ||
       key.kty !== kty ||
-      (kty === 'oct' && !key.k)
+      (key.kty === 'oct' && !key.k)
     ) {
       return false
     }
@@ -465,12 +484,19 @@ function getJWTAlgorithms(jwks: JwksConfig | null) {
     (key) => key.kty === 'OKP' && (key.crv === 'Ed25519' || key.crv === 'Ed448')
   )
   const hasHS = jwks.keys.find((key) => key.kty === 'oct' && key.k)
+  const akpAlgorithms = new Set<string>()
+  for (const key of jwks.keys) {
+    if (key.kty === 'AKP') {
+      akpAlgorithms.add(key.alg)
+    }
+  }
 
   const algorithms = [
     jwtAlgorithm,
     ...(hasRSA ? JWT_RSA_ALGOS : []),
     ...(hasECC ? JWT_ECC_ALGOS : []),
     ...(hasED ? JWT_ED_ALGOS : []),
+    ...akpAlgorithms,
     ...(hasHS ? JWT_HMAC_ALGOS : []),
   ]
 

@@ -106,6 +106,9 @@ interface JwksSwapStandbyRequestInterface extends RequestGenericInterface {
   Params: FromSchema<typeof kidParamsSchema>
 }
 
+// RFC 9964 ML-DSA parameter sets accepted for AKP keys
+const AKP_ALGS = ['ML-DSA-44', 'ML-DSA-65', 'ML-DSA-87']
+
 type ValidationResult = { message: string } | undefined
 
 function validateAddJwkRequest({ jwk, kind }: JwksAddRequestInterface['Body']): ValidationResult {
@@ -144,6 +147,17 @@ function validateAddJwkRequest({ jwk, kind }: JwksAddRequestInterface['Body']): 
         return { message: 'Invalid asymmetric jwk. OKP must include crv and x' }
       }
       if (jwk.d) {
+        return { message: 'Invalid asymmetric public jwk. Private fields are not allowed' }
+      }
+      break
+    case 'AKP':
+      if (!jwk.pub || !jwk.alg) {
+        return { message: 'Invalid asymmetric jwk. AKP must include pub and alg' }
+      }
+      if (!AKP_ALGS.includes(jwk.alg as string)) {
+        return { message: 'Unsupported AKP alg ' + jwk.alg }
+      }
+      if (jwk.priv) {
         return { message: 'Invalid asymmetric public jwk. Private fields are not allowed' }
       }
       break

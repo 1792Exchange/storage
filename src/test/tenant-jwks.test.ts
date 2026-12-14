@@ -35,7 +35,9 @@ import * as metrics from '@internal/monitoring/metrics'
 import { PostgresPubSub } from '@internal/pubsub'
 import { isUuid } from '@storage/limits'
 import { generateKeyPairSync, randomUUID } from 'crypto'
+import { readFileSync } from 'fs'
 import { SignJWT } from 'jose'
+import { join } from 'path'
 import * as migrate from '../internal/database/migrations/migrate'
 import { adminApp, mockQueue } from './common'
 import { assertLogicalLookupMetrics, getCacheRequestCalls } from './utils/cache-metrics'
@@ -74,6 +76,13 @@ const testJwks = {
     kty: 'OKP',
     alg: 'EdDSA',
   },
+}
+
+const mldsaVectors = JSON.parse(
+  readFileSync(join(__dirname, 'fixtures', 'mldsa-vectors.json'), 'utf8')
+) as {
+  jwk_public: Record<string, unknown>
+  jwk_private: Record<string, unknown>
 }
 
 const pubSub = new PostgresPubSub(multitenantDatabaseUrl!)
@@ -254,6 +263,46 @@ describe('Tenant jwks configs', () => {
       expect(response.statusCode).toBe(400)
     }
   )
+
+  test('adds an AKP public key', async () => {
+    const response = await adminApp.inject({
+      method: 'POST',
+      url: `/tenants/${tenantId}/jwks`,
+      payload: { jwk: mldsaVectors.jwk_public, kind: 'testing123' },
+      headers: {
+        apikey: process.env.ADMIN_API_KEYS,
+      },
+    })
+    expect(response.statusCode).toBe(201)
+    expect(isUuid(response.json<{ kid: string }>().kid)).toBe(true)
+  })
+
+  test('rejects an AKP key with priv', async () => {
+    const response = await adminApp.inject({
+      method: 'POST',
+      url: `/tenants/${tenantId}/jwks`,
+      payload: { jwk: mldsaVectors.jwk_private, kind: 'testing123' },
+      headers: {
+        apikey: process.env.ADMIN_API_KEYS,
+      },
+    })
+    expect(response.statusCode).toBe(400)
+    expect(response.body).toContain('Private fields are not allowed')
+  })
+
+  test('rejects an AKP key without alg', async () => {
+    const { alg: _alg, ...jwk } = mldsaVectors.jwk_public
+    const response = await adminApp.inject({
+      method: 'POST',
+      url: `/tenants/${tenantId}/jwks`,
+      payload: { jwk, kind: 'testing123' },
+      headers: {
+        apikey: process.env.ADMIN_API_KEYS,
+      },
+    })
+    expect(response.statusCode).toBe(400)
+    expect(response.body).toContain('AKP must include pub and alg')
+  })
 
   Object.entries(testJwks).forEach(([type, jwk]) => {
     test(`Add ${type} jwk`, async () => {

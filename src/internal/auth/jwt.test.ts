@@ -6,9 +6,11 @@ import {
 import { ErrorCode } from '@internal/errors'
 import * as metrics from '@internal/monitoring/metrics'
 import * as crypto from 'crypto'
+import { readFileSync } from 'fs'
 import { SignJWT } from 'jose'
+import path from 'path'
 import { vi } from 'vitest'
-import { JwksConfig, JwksConfigKey, JwksConfigKeyOCT } from '../../config'
+import { JwksConfig, JwksConfigKey, JwksConfigKeyOCT, JwksConfigKeyRSA } from '../../config'
 import {
   assertValidNumericJWTExpiration,
   generateES256JWK,
@@ -349,7 +351,7 @@ describe('JWT', () => {
         const kid = 'alg-mismatch-rsa'
 
         const jwkRS256 = {
-          ...(publicKey.export({ format: 'jwk' }) as JwksConfigKey),
+          ...(publicKey.export({ format: 'jwk' }) as JwksConfigKeyRSA),
           kid,
           alg: 'RS256' as const,
         }
@@ -637,7 +639,7 @@ describe('JWT', () => {
         k: rawKey.toString('base64'),
         kid,
         alg: 'HS256',
-      } as JwksConfigKey
+      } as JwksConfigKeyOCT
       const token = await new SignJWT({ sub: 'standard-base64-hmac' })
         .setProtectedHeader({ alg: 'HS256', kid })
         .sign(rawKey)
@@ -1580,5 +1582,51 @@ describe('verifySignedUrlJWT', () => {
       vi.doUnmock('jose')
       vi.resetModules()
     }
+  })
+})
+
+describe('ML-DSA (RFC 9964)', () => {
+  const vectors = JSON.parse(
+    readFileSync(path.join(__dirname, '../../test/fixtures/mldsa-vectors.json'), 'utf-8')
+  )
+  const { tokens, jwks } = vectors
+  const secret = 'unused-secret'
+
+  test('verifies an ML-DSA-65 token from an AKP JWKS', async () => {
+    const result = await verifyJWT(tokens.valid, secret, jwks)
+    expect(result.sub).toEqual(vectors.claims.sub)
+  })
+
+  test('rejects a tampered ML-DSA token', async () => {
+    await expect(verifyJWT(tokens.tampered, secret, jwks)).rejects.toThrow()
+  })
+
+  test('rejects a foreign ML-DSA key under our kid', async () => {
+    await expect(verifyJWT(tokens.foreign_key, secret, jwks)).rejects.toThrow()
+  })
+
+  test('rejects an unknown kid without falling back to the secret', async () => {
+    await expect(verifyJWT(tokens.unknown_kid, secret, jwks)).rejects.toThrow(/No AKP key/)
+  })
+
+  test('rejects an expired ML-DSA token', async () => {
+    await expect(verifyJWT(tokens.expired, secret, jwks)).rejects.toThrow()
+  })
+
+  test('does not admit ML-DSA when the JWKS has no AKP key', async () => {
+    const ecKey = createAsymmetricKeyFixture('ec', 'ES256', '1')
+    const ecJwks = {
+      keys: [{ ...ecKey.publicKey.export(), kid: ecKey.kid, alg: ecKey.alg } as JwksConfigKey],
+    }
+    await expect(verifyJWT(tokens.valid, secret, ecJwks)).rejects.toThrow(
+      /"alg" \(Algorithm\) Header Parameter/
+    )
+  })
+
+  test('toPublicJwk keeps pub and alg for AKP', () => {
+    const publicJwk = toPublicJwk(vectors.jwk_private) as unknown as Record<string, unknown>
+    expect(publicJwk.pub).toEqual(vectors.jwk_private.pub)
+    expect(publicJwk.alg).toEqual(vectors.jwk_private.alg)
+    expect(publicJwk).not.toHaveProperty('priv')
   })
 })

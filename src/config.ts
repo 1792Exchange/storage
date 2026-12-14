@@ -52,7 +52,19 @@ export interface JwksConfigKeyOKP extends JwksConfigKeyBase {
   x: string
 }
 
-export type JwksConfigKey = JwksConfigKeyOCT | JwksConfigKeyRSA | JwksConfigKeyEC | JwksConfigKeyOKP
+/** RFC 9964 AKP key (ML-DSA). `alg` is required: it names the parameter set. Public keys only. */
+export interface JwksConfigKeyAKP extends JwksConfigKeyBase {
+  kty: 'AKP'
+  alg: 'ML-DSA-44' | 'ML-DSA-65' | 'ML-DSA-87'
+  pub: string
+}
+
+export type JwksConfigKey =
+  | JwksConfigKeyOCT
+  | JwksConfigKeyRSA
+  | JwksConfigKeyEC
+  | JwksConfigKeyOKP
+  | JwksConfigKeyAKP
 
 // The key types that are supported for signing urls
 export type UrlSigningJwksConfigKey = JwksConfigKeyOCT | JwksConfigKeyEC
